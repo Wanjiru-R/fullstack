@@ -19,11 +19,11 @@ from Room_booking.models import Booking
 from .models import Payment
 
 logger = logging.getLogger(__name__)
-CONSUMER_KEY = os.getenv("CONSUMER_KEY")
-CONSUMER_SECRET = os.getenv("CONSUMER_SECRET")
+MPESA_CONSUMER_KEY = os.getenv("MPESA_CONSUMER_KEY")
+MPESA_CONSUMER_SECRET = os.getenv("MPESA_CONSUMER_SECRET")
 MPESA_SHORTCODE = os.getenv("MPESA_SHORTCODE")
 MPESA_PASSKEY = os.getenv("MPESA_PASSKEY")
-CALLBACK_URL = os.getenv("CALLBACK_URL")
+MPESA_CALLBACK_URL = os.getenv("MPESA_CALLBACK_URL")
 MPESA_BASE_URL = os.getenv("MPESA_BASE_URL", "https://sandbox.safaricom.co.ke")
 RETRY_COOLDOWN = timedelta(minutes=2)
 
@@ -38,11 +38,11 @@ def format_phone_number(phone):
 
 
 def _daraja_configured():
-    return all([CONSUMER_KEY, CONSUMER_SECRET, MPESA_SHORTCODE, MPESA_PASSKEY, CALLBACK_URL])
+    return all([MPESA_CONSUMER_KEY, MPESA_CONSUMER_SECRET, MPESA_SHORTCODE, MPESA_PASSKEY, MPESA_CALLBACK_URL])
 
 
 def generate_access_token():
-    credentials = base64.b64encode(f"{CONSUMER_KEY}:{CONSUMER_SECRET}".encode()).decode()
+    credentials = base64.b64encode(f"{MPESA_CONSUMER_KEY}:{MPESA_CONSUMER_SECRET}".encode()).decode()
     response = requests.get(
         f"{MPESA_BASE_URL}/oauth/v1/generate?grant_type=client_credentials",
         headers={"Authorization": f"Basic {credentials}"}, timeout=20,
@@ -71,7 +71,7 @@ def initiate_stk_push(phone, amount, reference):
         "PartyA": phone,
         "PartyB": MPESA_SHORTCODE,
         "PhoneNumber": phone,
-        "CallBackURL": CALLBACK_URL,
+        "CallBackURL": MPESA_CALLBACK_URL,
         "AccountReference": reference,
         "TransactionDesc": "Zara Homes booking payment",
     }

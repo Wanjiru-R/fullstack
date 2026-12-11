@@ -252,20 +252,13 @@ EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 # M-PESA CONFIGURATION
 # --------------------------------------------------
 
-MPESA_ENViRONMENT = os.getenv("MPESA_ENVIRONMENT", "sandbox")
+MPESA_ENViRONMENT = os.getenv("MPESA_ENVIRONMENT")
 MPESA_CONSUMER_KEY = os.getenv("MPESA_CONSUMER_KEY")
 MPESA_CONSUMER_SECRET = os.getenv("MPESA_CONSUMER_SECRET")
 MPESA_SHORTCODE = os.getenv("MPESA_SHORTCODE")
 MPESA_PASSKEY = os.getenv("MPESA_PASSKEY")
-MPESA_CALLBACK_URL = os.getenv(
-    "MPESA_CALLBACK_URL",
-    "https://booking-backend-3fpj.onrender.com/api/payments/callback/"
-)
-
-MPESA_BASE_URL = os.getenv(
-    "MPESA_BASE_URL",
-    "https://sandbox.safaricom.co.ke"
-)
+MPESA_CALLBACK_URL = os.getenv("MPESA_CALLBACK_URL")
+MPESA_BASE_URL = os.getenv("MPESA_BASE_URL",)
 
 # --------------------------------------------------
 # DEFAULT PRIMARY KEY

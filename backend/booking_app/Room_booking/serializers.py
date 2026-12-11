@@ -1,69 +1,53 @@
+from django.contrib.auth.hashers import make_password
 from rest_framework import serializers
-from .models import Room, OccupiedDate,RoomImage
-from .models import User
-from .models import Booking
 
+from .models import Booking, OccupiedDate, Room, RoomImage, User
 
 
 class RoomImageSerializer(serializers.ModelSerializer):
-    
-    room = serializers.HyperlinkedRelatedField(
-        view_name='room-detail',
-        queryset=Room.objects.all()
-    )
-    image = serializers.SerializerMethodField()
-
-    def get_image(self, obj):
-        return obj.image.url  # Ensures the full URL is returned
-
-    
     class Meta:
         model = RoomImage
-        fields = ['id', 'image', 'caption','room',]
+        fields = ["id", "image", "caption"]
 
 
-
-
-class OccupiedDateSerializer(serializers.HyperlinkedModelSerializer):
-    room = serializers.HyperlinkedRelatedField(
-        view_name='room-detail',
-        queryset=Room.objects.all()
-    )
-    user = serializers.HyperlinkedRelatedField(
-        view_name='user-detail',
-        queryset=User.objects.all()
-    )
-
+class OccupiedDateSerializer(serializers.ModelSerializer):
     class Meta:
         model = OccupiedDate
-        fields = ['url', 'id', 'room', 'user', 'date']
+        fields = ["id", "room", "date"]
+        read_only_fields = ["id"]
 
 
-class RoomSerializer(serializers.HyperlinkedModelSerializer):
-    occupiedDates = OccupiedDateSerializer(many=True,read_only=True)
+class RoomSerializer(serializers.ModelSerializer):
     images = RoomImageSerializer(many=True, read_only=True)
+
     class Meta:
         model = Room
-        fields = ['url', 'id', 'name', 'type', 'pricePerNight', 'currency', 'maxOccupancy','occupiedDates', 'description','images']
+        fields = [
+            "id", "name", "type", "pricePerNight", "currency",
+            "maxOccupancy", "description", "images",
+        ]
 
 
+class UserSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, min_length=8)
 
-
-
-from django.contrib.auth.hashers import make_password
-class UserSerializer(serializers.HyperlinkedModelSerializer):
     class Meta:
         model = User
-        fields = ['url', 'id', 'username','password','email','full_name']
+        fields = ["id", "username", "email", "full_name", "password"]
+        read_only_fields = ["id"]
 
-    # Hash the password before saving
-    def validate_password(self, value):
-        return make_password(value)
+    def create(self, validated_data):
+        validated_data["password"] = make_password(validated_data["password"])
+        return User.objects.create(**validated_data)
 
 
 class BookingSerializer(serializers.ModelSerializer):
+    room_details = RoomSerializer(source="room", read_only=True)
 
     class Meta:
         model = Booking
-        fields = '__all__'
-        read_only_fields = ['user', 'created_at']
+        fields = [
+            "id", "room", "room_details", "check_in", "check_out",
+            "total_price", "payment_status", "created_at",
+        ]
+        read_only_fields = ["id", "total_price", "payment_status", "created_at"]

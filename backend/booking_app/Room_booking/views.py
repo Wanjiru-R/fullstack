@@ -1,140 +1,145 @@
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework.decorators import api_view
-from rest_framework.reverse import reverse
-from rest_framework import mixins,generics
-from rest_framework import permissions
-from rest_framework.authtoken.models import Token
 
-from .models import Booking, User
+from datetime import date
+
 from django.contrib.auth import authenticate
-from rest_framework.exceptions import AuthenticationFailed,PermissionDenied
+from django.db.models import Q
+from rest_framework import generics, permissions, status
+from rest_framework.authtoken.models import Token
+from rest_framework.exceptions import AuthenticationFailed, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
-from .models import Room,OccupiedDate
-from .serializers import RoomSerializer,OccupiedDateSerializer,UserSerializer
-from .serializers import BookingSerializer
-from .permissions import IsAdminOrReadOnly, IsOwnerOrReadOnly
+from .models import Booking, OccupiedDate, Room, User
+from .serializers import BookingSerializer, OccupiedDateSerializer, RoomSerializer, UserSerializer
+from .permissions import IsAdminOrReadOnly
 
 
-
-@api_view(['GET'])
-def api_root(request,format=None):
-    return Response({
-        'rooms':reverse('room-list',request=request,format=format)
-    })
-
-class RoomList(generics.ListCreateAPIView):
-    queryset = Room.objects.all()
+class RoomList(generics.ListAPIView):
+    queryset = Room.objects.prefetch_related("images").all().order_by("id")
     serializer_class = RoomSerializer
+    permission_classes = [permissions.AllowAny]
 
-class RoomDetail(generics.RetrieveUpdateDestroyAPIView):
-    queryset = Room.objects.all()
+
+class RoomDetail(generics.RetrieveAPIView):
+    queryset = Room.objects.prefetch_related("images").all()
     serializer_class = RoomSerializer
-    permission_classes = [IsAdminOrReadOnly]
+    permission_classes = [permissions.AllowAny]
 
 
-class OccupiedDatesList(generics.ListCreateAPIView):
-    queryset = OccupiedDate.objects.all()
+class OccupiedDatesList(generics.ListAPIView):
     serializer_class = OccupiedDateSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
-    
+    permission_classes = [permissions.IsAuthenticated]
+
     def get_queryset(self):
-        user = self.request.user
-        if not user.is_superuser and not user.is_staff:
-            return OccupiedDate.objects.filter(user=user)
-        return super().get_queryset()
-    
+        return OccupiedDate.objects.filter(user=self.request.user).select_related("room")
 
-class OccupiedDatesDetail(generics.RetrieveUpdateDestroyAPIView):
-    queryset = OccupiedDate.objects.all()
-    serializer_class = OccupiedDateSerializer
-    permission_classes = [IsAdminOrReadOnly]
 
 class BookingList(generics.ListCreateAPIView):
-    queryset = Booking.objects.all()
     serializer_class = BookingSerializer
-
-class UserList(generics.ListAPIView):
-    queryset = User.objects.all()
-    serializer_class = UserSerializer
+    permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        user = self.request.user
-        if user.is_staff or user.is_superuser:  # Admin users
-            return User.objects.all()
-        else:  # Regular users
-            return User.objects.filter(id=user.id)
-    
+        queryset = Booking.objects.select_related("room", "user").order_by("-created_at")
+        if self.request.user.is_staff or self.request.user.is_superuser:
+            return queryset
+        return queryset.filter(user=self.request.user)
 
-class UserDetail(generics.RetrieveAPIView):
-    queryset = User.objects.all()
-    serializer_class = UserSerializer
+    def perform_create(self, serializer):
+        room = serializer.validated_data["room"]
+        check_in = serializer.validated_data["check_in"]
+        check_out = serializer.validated_data["check_out"]
 
-    def get_object(self):
-        user = self.request.user
-        obj = super().get_object()
+        if check_in < date.today():
+            raise ValidationError({"check_in": "Check-in cannot be in the past."})
+        if check_out <= check_in:
+            raise ValidationError({"check_out": "Check-out must be after check-in."})
 
-        # Allow access if the user is fetching their own details or is an admin
-        if obj == user or user.is_staff or user.is_superuser:
-            return obj
-        else:
-            raise permissions.PermissionDenied("You do not have permission to access this user's details.")
-    
+        conflicts = Booking.objects.filter(
+            room=room,
+            check_in__lt=check_out,
+            check_out__gt=check_in,
+        ).exclude(payment_status=Booking.PaymentStatus.FAILED)
+        if conflicts.exists():
+            raise ValidationError({"availability": "This property is already booked for some of those dates."})
+
+        nights = (check_out - check_in).days
+        total = room.pricePerNight * nights
+        serializer.save(user=self.request.user, total_price=total)
+
+
 class Register(generics.CreateAPIView):
     queryset = User.objects.all()
     serializer_class = UserSerializer
-
-    def perform_create(self, serializer):
-        # Save the user
-        user = serializer.save()
-
-        # Generate token
-        token, created = Token.objects.get_or_create(user=user)
-
-        # Return user data and token in response
-        self.response_data = {
-            "user": {
-                "id": user.id,
-                "username": user.email,
-                "email": user.email,
-                "full_name":user.full_name
-            },
-            "token": token.key,
-        }
+    permission_classes = [permissions.AllowAny]
 
     def create(self, request, *args, **kwargs):
-        super().create(request, *args, **kwargs)
-        return Response(self.response_data)
-    
-        
-    
-class Login(APIView):
-    def post(self, request, *args, **kwargs):
-        # Extract username and password from the request data
-        username = request.data.get('username')
-        password = request.data.get('password')
-
-        # Authenticate the user
-        user = authenticate(username=username, password=password)
-
-        if user is None:
-            # Raise an error if authentication fails
-            raise AuthenticationFailed('Invalid username or password')
-
-        # Generate or retrieve the token
-        token, created = Token.objects.get_or_create(user=user)
-
-        # Return the user info and token
+        payload = request.data.copy()
+        email = str(payload.get("email", "")).strip().lower()
+        if not email:
+            return Response({"email": "Email is required."}, status=status.HTTP_400_BAD_REQUEST)
+        if User.objects.filter(email__iexact=email).exists():
+            return Response({"email": "An account with this email already exists."}, status=status.HTTP_400_BAD_REQUEST)
+        payload["email"] = email
+        payload["username"] = email
+        serializer = self.get_serializer(data=payload)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        token, _ = Token.objects.get_or_create(user=user)
         return Response({
-            "user": {
-                "id": user.id,
-                "username": user.username,
-                "email": user.email,
-                "full_name":user.full_name
-            },
+            "user": {"id": user.id, "username": user.username, "email": user.email, "full_name": user.full_name},
+            "token": token.key,
+        }, status=status.HTTP_201_CREATED)
+
+
+class Login(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        email = str(request.data.get("email") or request.data.get("username") or "").strip().lower()
+        password = request.data.get("password", "")
+        user = authenticate(request, username=email, password=password)
+        if user is None:
+            raise AuthenticationFailed("Invalid email or password.")
+        token, _ = Token.objects.get_or_create(user=user)
+        return Response({
+            "user": {"id": user.id, "username": user.username, "email": user.email, "full_name": user.full_name},
             "token": token.key,
         })
-    
-class TestToken(generics.RetrieveAPIView):
-    queryset = User.objects.all()
+
+
+class CurrentUser(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        return Response({"id": user.id, "email": user.email, "full_name": user.full_name})
+
+    def patch(self, request):
+        user = request.user
+        full_name = request.data.get("full_name", user.full_name)
+        email = str(request.data.get("email", user.email)).strip().lower()
+        if not email:
+            raise ValidationError({"email": "Email is required."})
+        if User.objects.exclude(pk=user.pk).filter(email__iexact=email).exists():
+            raise ValidationError({"email": "This email is already in use."})
+        user.full_name = full_name
+        user.email = email
+        user.username = email
+        user.save(update_fields=["full_name", "email", "username"])
+        return Response({"id": user.id, "email": user.email, "full_name": user.full_name})
+
+
+class UserList(generics.ListAPIView):
     serializer_class = UserSerializer
+    permission_classes = [permissions.IsAdminUser]
+    queryset = User.objects.all()
+
+
+class UserDetail(generics.RetrieveAPIView):
+    serializer_class = UserSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        if self.request.user.is_staff:
+            return User.objects.all()
+        return User.objects.filter(pk=self.request.user.pk)

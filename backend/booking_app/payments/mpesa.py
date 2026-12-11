@@ -10,7 +10,7 @@ from django.utils import timezone
 
 BASE = (
     "https://sandbox.safaricom.co.ke"
-    if settings.MPESA_ENV == "sandbox"
+    if settings.MPESA_ENVIRONMENT == "sandbox"
     else "https://api.safaricom.co.ke"
 )
 
@@ -27,7 +27,7 @@ def normalize_phone(phone: str) -> str:
 def get_token() -> str:
     r = requests.get(
         f"{BASE}/oauth/v1/generate?grant_type=client_credentials",
-        auth=(settings.CONSUMER_KEY, settings.CONSUMER_SECRET),
+        auth=(settings.MPESA_CONSUMER_KEY, settings.MPESA_CONSUMER_SECRET),
         timeout=30,
     )
     r.raise_for_status()
@@ -49,7 +49,7 @@ def stk_push(phone: str, amount: int, reference: str) -> dict:
         "PartyA": phone,
         "PartyB": settings.MPESA_SHORTCODE,
         "PhoneNumber": phone,
-        "CallBackURL": settings.CALLBACK_URL,
+        "CallBackURL": settings.MPESA_CALLBACK_URL,
         "AccountReference": reference,
         "TransactionDesc": "Booking payment",
     }
